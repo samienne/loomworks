@@ -4,10 +4,10 @@
     "harmony": {
       "description": "HarmonyOS / OpenHarmony build + device support (arkts, hvigor, hdc devices)",
       "repo": "samienne/loomworks-module-ohos.nvim",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "api_version": 1,
-      "url": "https://codeload.github.com/samienne/loomworks-module-ohos.nvim/zip/refs/tags/v0.1.5",
-      "sha256": "e79e3b1419f3a6674bd6d363b9a03ab510c311cf72e2b7e1c26fed4897e75058",
+      "url": "https://codeload.github.com/samienne/loomworks-module-ohos.nvim/zip/refs/tags/v0.1.6",
+      "sha256": "39bf350257efc51ad43a68aedeae4ab0f2cf49e1ef7f3681113168349dfe9b63",
       "brings": { "sdks": ["ohos"], "progress": ["hvigor"] }
     }
   }
