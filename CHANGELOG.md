@@ -28,6 +28,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
 
 ## Unreleased
 
+## 0.2.4 - 2026-11-30
+
+A patch release: a HarmonyOS app's device log options can be set again,
+per project; `lw run` no longer prints the daemon's not-routed line before a
+refusal; and the standalone `lw` keeps a tool's error output.
+
 ### Added
 
 - A project's device log options can be set in its module section, beside
