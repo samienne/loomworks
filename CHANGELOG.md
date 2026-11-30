@@ -50,6 +50,11 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
   meson through Python and reading a compiler's version use the tool's
   standard output only, so a warning on its error output cannot break them.
   (#210)
+- `lw run` no longer prints "the workspace daemon declined the run ... running
+  without it" (or "could not take the run") when the run is then refused before
+  doing anything, such as a profile with no default target: only the refusal
+  is printed, with the line before it under `-v`. A run that proceeds prints the
+  line just before its first output. (#212)
 
 ## 0.2.3 - 2026-11-25
 
