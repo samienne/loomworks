@@ -478,7 +478,7 @@ outside a workspace a mistyped command reports the typo, never a missing
 workspace, and nothing is read or written. When the name is close to a known
 command (an edit distance of at most 2, at most 1 for names under 4
 characters: a typo or a plural), the error adds up to three nearest names:
-`unknown command 'targets' — did you mean 'target'? — run `lw help``;
+`` unknown command 'targets' — did you mean 'target'? — run `lw help` ``;
 with no near name it is unchanged. A help request on an unknown command
 (`lw <unknown> --help`) still prints the general usage and exits 0, as above.
 

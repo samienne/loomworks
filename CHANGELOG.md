@@ -32,7 +32,7 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
 
 - An unknown `lw` command now suggests the closest known one, so `lw targets`
   says "did you mean 'target'?". The exit code and the rest of the error are
-  unchanged. (#152)
+  unchanged. (#216)
 
 ## 0.2.4 - 2026-11-30
 
