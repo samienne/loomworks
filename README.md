@@ -222,6 +222,11 @@ never moves a repository's pin. From a release below 0.1.51 run it twice: the
 first run reaches 0.1.51, the second the newest 0.2 release. `--version
 <x.y.z>` exists only from 0.2 on; a 0.1.x `lw` ignores it.
 
+**Warning: `--check` installs on 0.1.x.** On a 0.1.x `lw`, `lw self-update
+--check` does not only check: it performs the update (0.1.51 included). Do
+not use it to see whether a release is available; an installed 0.1.x `lw`
+cannot be changed, so upgrade it as above instead.
+
 **A pinned repository, with an installed 0.2 `lw`.** Run `lw bootstrap
 upgrade` in the repository: one step moves `lw.pin` to the newest release and
 rewrites `lw.sh` and `lw.cmd`. Commit all three. `lw bootstrap` (no

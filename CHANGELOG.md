@@ -34,6 +34,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
   says "did you mean 'target'?". The exit code and the rest of the error are
   unchanged. (#216)
 
+### Changed
+
+- `lw profile create --local` is deprecated: it is still accepted but now
+  prints a notice on stderr. A new profile is always created local, so
+  drop the flag; pass `--shared` to share it. (#217)
+
 ## 0.2.4 - 2026-11-30
 
 A patch release: a HarmonyOS app's device log options can be set again,

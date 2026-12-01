@@ -7148,6 +7148,9 @@ function M.cmd_profile_create(root, args)
   if not set_name then
     die("usage: lw profile create <config-set> [tool ...] [--activate]", 2)
   end
+  if create_intent == "local" then
+    note("note: `profile create --local` is deprecated and has no effect: a new profile is always created local; pass --shared to share it.")
+  end
   local activate, tool_specs = false, {}
   for i = 4, #args do
     local a = args[i]
@@ -14446,6 +14449,8 @@ Examples:
             makes it active. A toolchain may be pinned coarsely — by major
             version (ninja-clang-19) or without an edition (msvc-17); it
             resolves to the best installed match (see the note below).
+            `--local` is deprecated here (still accepted, prints a notice):
+            a new profile is always local, so just omit it.
             Created `local` — a profile pins toolchains resolved here, so it
             stays out of loomworks.json unless you pass --shared or run
             `lw profile publish`.
