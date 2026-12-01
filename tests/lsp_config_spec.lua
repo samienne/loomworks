@@ -349,6 +349,15 @@ describe("Workspace:_refresh_lsp_database_for records db_error and emits lsp_dat
         assert.same({ "lsp_database_state", "lsp_database_written" }, names(ws2events))
     end)
 
+    it("a write that settles with a failure (an earlier coalesced run wrote it) still records db_error", function()
+        local out = { true, "boom: re-run failed" }
+        local ws, unit, events = setup(function() return out[1], out[2] end)
+        Workspace._refresh_lsp_database_for(ws, unit)
+        assert.equals("boom: re-run failed", lsp_config.db_error(ws, "/ws/b/P"))
+        assert.equals(1, lsp_config.db_rev(ws, "/ws/b/P"), "the write still raises db_rev")
+        assert.same({ "lsp_database_state", "lsp_database_written" }, names(events))
+    end)
+
     it("a no-op settle clears a recorded failure; a throw is a failure; the watch path reports too", function()
         local out = { "throw" }
         local ws, unit, events, watched = setup(function() return out[1], out[2] end)

@@ -1022,6 +1022,43 @@ describe("cmake generated-cc freshness", function()
         assert.is_nil(err)
     end)
 
+    it("a failed stamp write settles done(true, err): the database is written but stale (§12.4)", function()
+        local root = tmp .. "/ws"
+        local owned = cmake.lsp_database_dir({ build_dir = build_dir, workspace_root = root })
+        -- A directory where the stamp goes: its atomic rename cannot land.
+        vim.fn.mkdir(owned .. "/compile_commands.lw-stamp", "p")
+        set_reply_mtime(os.time() - 100)
+        local changed, err = await_lsp_refresh(root)
+        assert.is_true(changed, "the database itself was written")
+        assert.is_string(err)
+        assert.matches("stamp", err)
+        assert.is_truthy(uvx.fs_stat(owned .. "/compile_commands.json"))
+        assert.is_false(cmake.lsp_database_fresh({ build_dir = build_dir, workspace_root = root,
+            entry = { server = "clangd", compile_commands_dir = owned } }), "no stamp: stale")
+    end)
+
+    it("single-flight: a dirty re-run that fails after an earlier write settles done(true, err)", function()
+        local orig = cmake.generate_compile_commands_async
+        local runs = 0
+        cmake.generate_compile_commands_async = function(bd, od, opts, done)
+            runs = runs + 1
+            if runs == 1 then return orig(bd, od, opts, done) end
+            vim.schedule(function() done(false, nil, "boom: re-run failed") end)
+        end
+        local a, b
+        cmake.refresh_generated_cc(build_dir, out_dir, { variant = "Debug" },
+            function(c, e) a = { c, e } end)
+        -- Keep the dirty re-check stale so the coalesced request re-runs.
+        set_reply_mtime(os.time() + 100)
+        cmake.refresh_generated_cc(build_dir, out_dir, { variant = "Debug" },
+            function(c, e) b = { c, e } end)
+        assert.is_true(vim.wait(30000, function() return a ~= nil and b ~= nil end, 5))
+        cmake.generate_compile_commands_async = orig
+        assert.equals(2, runs)
+        assert.same({ true, "boom: re-run failed" }, a)
+        assert.same({ true, "boom: re-run failed" }, b)
+    end)
+
     it("no codemodel reply (never configured) is not a failure", function()
         vim.fn.delete(build_dir .. "/.cmake/api/v1/reply/codemodel-v2-x.json")
         local changed, count, err, settled = nil, nil, nil, false

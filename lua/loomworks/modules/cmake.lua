@@ -3963,9 +3963,13 @@ end
 
 --- Record the current stamp for the database just written into `out_dir`
 --- (atomic write: temp file, then rename). Called after the database's own
---- atomic rename. A failure only logs: the guard then sees no current stamp
---- and regenerates once more later.
+--- atomic rename. A failure logs and is returned: the guard then sees no
+--- current stamp (the database reads as stale) and regenerates once more
+--- later, and the caller reports it as the run's `err` so the stale database
+--- carries a `db_error` meanwhile.
 --- @param out_dir string
+--- @return boolean ok
+--- @return string|nil err
 local function cc_write_stamp(out_dir)
     local st = uv.fs_stat(out_dir .. "/compile_commands.json")
     local ok, err = false, "database missing after write"
@@ -3976,7 +3980,9 @@ local function cc_write_stamp(out_dir)
     if not ok then
         require("loomworks.log").default():warn(
             "cmake: compile_commands stamp write failed: %s", tostring(err))
+        return false, tostring(err)
     end
+    return true, nil
 end
 
 --- Reconstruct a `compile_commands.json` from the cmake file-api and write it
@@ -3993,7 +3999,8 @@ end
 --- `changed` is true iff the database was actually (re)written; `count` is the
 --- entry count on success, nil otherwise; `err` is the reason when the run
 --- failed (the database could not be opened, a phase threw, the rename
---- failed), nil on success and when there was no codemodel reply (never
+--- failed, or its freshness stamp could not be written — then with
+--- `changed` true), nil on success and when there was no codemodel reply (never
 --- configured: not a failure).
 --- @param build_dir string absolute build directory (holds the file-api reply)
 --- @param out_dir string loomworks-owned directory to write into
@@ -4034,9 +4041,21 @@ function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
     local phase = "read" -- read → entries → walk → headers → write → (finish)
 
     local function finish_ok(count, err)
-        -- Stamp only a database that was actually written (§12.4).
-        if count ~= nil then pcall(cc_write_stamp, out_dir) end
-        done(count ~= nil, count, count == nil and (err or "compile_commands write failed") or nil)
+        if count == nil then
+            done(false, nil, err or "compile_commands write failed")
+            return
+        end
+        -- Stamp only a database that was actually written (§12.4). The
+        -- database was (re)written either way (`changed`), but without its
+        -- stamp it reads as stale: report that as the run's failure.
+        local pok, sok, serr = pcall(cc_write_stamp, out_dir)
+        local stamp_err = nil
+        if not pok then
+            stamp_err = "cannot write compile_commands stamp: " .. tostring(sok)
+        elseif not sok then
+            stamp_err = "cannot write compile_commands stamp: " .. tostring(serr or "?")
+        end
+        done(true, count, stamp_err)
     end
 
     local function slice()

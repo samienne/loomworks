@@ -146,6 +146,64 @@ describe("LspConfig/1 in the daemon (§19.20)", function()
         assert.equals(3, writes)
     end)
 
+    it("a failed settle landing after the post-segment check still sends changed (the lsp_database_state listener)", function()
+        -- The failure is delivered well after the build's model segment and
+        -- its LspConfig/1 re-check: the state is unchanged then (fresh, no
+        -- error), so only the `lsp_database_state` the settle emits can move
+        -- it and send `changed`.
+        local fresh_now = false
+        shell.lsp_database_fresh = function(ctx)
+            if ctx.entry.server ~= "clangd" then return nil end
+            return fresh_now
+        end
+        shell.refresh_lsp_database = function(ctx, done)
+            writes = writes + 1
+            if writes == 2 then
+                vim.defer_fn(function()
+                    fresh_now = false
+                    done(false, "late: cannot write")
+                end, 1500)
+                return
+            end
+            vim.fn.mkdir(ctx.build_dir, "p")
+            local f = assert(io.open(ctx.build_dir .. "/compile_commands.json", "w"))
+            f:write("[]")
+            f:close()
+            vim.schedule(function()
+                fresh_now = true
+                done(true)
+            end)
+        end
+        local key = H.tmp() .. "/trust.key"
+        local root = fixture(key)
+        local entry = function(fresh, err)
+            return { server = "clangd", db_state = "ready", db_fresh = fresh,
+                db_error = err or { ["$absent"] = true } }
+        end
+        local function state(req_id, fresh, err)
+            return {
+                lsp(req_id, "get"),
+                ok(req_id, { state = "loaded", ready = true,
+                    projects = { { project = "app", entries = { entry(fresh, err) } },
+                        { project = "lib", entries = {} } } }),
+            }
+        end
+        local late = changed()
+        late.timeout_ms = 20000
+        local a, b = run({
+            name = "late failed settle", allow = { { kind = "task" } },
+            -- Subscribed only once the build's task (and so its model
+            -- segment and re-check) is done, with its refresh still pending:
+            -- no earlier `changed` can stand in for the late one.
+            steps = steps({ lsp(2, "get"), ok(2, { state = "unloaded" }) },
+                op(3, "configure"), state(4, true),
+                op(5, "build"), state(6, true),
+                SUBSCRIBE, { late }, state(7, false, "late: cannot write")),
+        }, root, key)
+        assert.is_true(a, b)
+        assert.equals(2, writes)
+    end)
+
     it("an active configured unit's entry is ready with its db_dir; each owned database written raises db_rev and sends changed", function()
         -- A module that owns its database (§8.4): every refresh (re)writes it.
         shell.refresh_lsp_database = function(ctx, done)

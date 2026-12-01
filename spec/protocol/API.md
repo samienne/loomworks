@@ -1164,8 +1164,10 @@ What the workspace's language servers are configured with, on `/lsp`:
   that reads one (the module's `lsp_database_fresh`, core spec §8.4, reports
   for it) and only with `db_state = ready`: `db_fresh` (boolean) is `true`
   when the database is current with `db_dir`'s last configure and `false`
-  when it is stale or absent (a regeneration is pending, running, or
-  failed); `db_error` (string) is the message of the last failed
+  when it is not yet regenerated from `db_dir`'s current configure output
+  — stale or absent, whether a regeneration is pending or running, failed
+  (then usually with a `db_error`), or the configure output does not yet
+  allow one (no `db_error`); `db_error` (string) is the message of the last failed
   regeneration of `db_dir`'s database, present only while the most recent
   refresh of it that settled failed. Both are absent on an entry that reads
   no owned database, or whose module cannot tell — freshness is then

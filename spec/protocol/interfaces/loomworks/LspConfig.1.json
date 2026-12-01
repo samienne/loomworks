@@ -124,7 +124,7 @@
           "minimum": 0
         },
         "db_fresh": {
-          "description": "Whether the owned database the entry reads is current with db_dir's last configure: true current, false stale or absent (a regeneration pending, running or failed). Only with db_state ready, on an entry whose module reports freshness (spec 8.4 lsp_database_fresh); absent: unknown.",
+          "description": "Whether the owned database the entry reads is current with db_dir's last configure: true current, false not yet regenerated from db_dir's current configure output - stale or absent, whether a regeneration is pending or running, failed (then usually with db_error), or the configure output does not yet allow one (no db_error). Only with db_state ready, on an entry whose module reports freshness (spec 8.4 lsp_database_fresh); absent: unknown.",
           "type": "boolean"
         },
         "db_error": {

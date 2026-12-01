@@ -4395,9 +4395,10 @@ function Workspace:_refresh_lsp_database_for(unit, on_settled)
         events.emit("lsp_database_state", { workspace = self, db_dir = build_dir })
     end
     local function on_db_changed(changed, err)
-        -- Record how it settled: a failure is the entries' `db_error`, any
-        -- other settle clears it.
-        lsp_config.set_db_error(self, build_dir, (not changed) and err or nil)
+        -- Record how it settled: a failure is the entries' `db_error` even
+        -- when an earlier coalesced run wrote the database (`changed` with
+        -- `err`); a clean settle clears it.
+        lsp_config.set_db_error(self, build_dir, err)
         if not changed then
             emit_state()
             return
