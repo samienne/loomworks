@@ -28,6 +28,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-01
+
+A patch release: an unknown `lw` command suggests the closest one, the LSP
+configuration reports whether clangd's compile-commands database is current,
+and `lw self-update` points at what changed.
+
 ### Added
 
 - An unknown `lw` command now suggests the closest known one, so `lw targets`
