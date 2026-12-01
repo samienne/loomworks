@@ -313,6 +313,52 @@ function M.is_command(name)
   return M.COMMANDS[M.ALIASES[name] or name] ~= nil
 end
 
+--- Edit distance (Levenshtein) between two short strings.
+local function distance(x, y)
+  local prev = {}
+  for j = 0, #y do prev[j] = j end
+  for i = 1, #x do
+    local cur = { [0] = i }
+    for j = 1, #y do
+      local cost = (x:byte(i) == y:byte(j)) and 0 or 1
+      cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+    end
+    prev = cur
+  end
+  return prev[#y]
+end
+
+--- The known command names closest to an unknown `name` (a typo or a plural:
+--- `targets` for `target`): at most 3, nearest first, each within edit distance
+--- 2 (1 when either name is shorter than 4 characters). Empty when nothing is
+--- near. Candidates are the COMMANDS, their aliases and the host commands
+--- (options excluded); names are suggested as spelled.
+--- @param name string
+--- @return string[]
+function M.suggest(name)
+  if type(name) ~= "string" or name == "" then return {} end
+  local seen, found = {}, {}
+  local function consider(c)
+    if seen[c] or c:sub(1, 1) == "-" then return end
+    seen[c] = true
+    local limit = (#c < 4 or #name < 4) and 1 or 2
+    local d = distance(name, c)
+    if d <= limit then found[#found + 1] = { name = c, d = d } end
+  end
+  for c in pairs(M.COMMANDS) do consider(c) end
+  for c in pairs(M.ALIASES) do consider(c) end
+  for c in pairs(M.HOST_COMMANDS) do
+    if c ~= "update" then consider(c) end -- removed: it names its own replacement
+  end
+  table.sort(found, function(x, y)
+    if x.d ~= y.d then return x.d < y.d end
+    return x.name < y.name
+  end)
+  local out = {}
+  for i = 1, math.min(3, #found) do out[i] = found[i].name end
+  return out
+end
+
 --- The global options: known to every command, recognised
 --- before the command and among its own arguments, never after `--` nor in a
 --- program's arguments (see `own_end`). None takes a separate value: the

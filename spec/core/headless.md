@@ -475,7 +475,11 @@ error about the workspace's state, such as no unambiguous default, exits 1.
 reported as an **unknown option** in the same form, never as an unknown command.
 Both are decided from the command name alone, **before** workspace resolution:
 outside a workspace a mistyped command reports the typo, never a missing
-workspace, and nothing is read or written. A help request on an unknown command
+workspace, and nothing is read or written. When the name is close to a known
+command (an edit distance of at most 2, at most 1 for names under 4
+characters: a typo or a plural), the error adds up to three nearest names:
+`` unknown command 'targets' — did you mean 'target'? — run `lw help` ``;
+with no near name it is unchanged. A help request on an unknown command
 (`lw <unknown> --help`) still prints the general usage and exits 0, as above.
 
 **Host-level output is ASCII.** The output of the repo launchers (§16.22), the

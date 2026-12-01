@@ -15002,7 +15002,14 @@ local function main()
     if command:sub(1, 1) == "-" and #command > 1 then
       die("unknown option '" .. command .. "' — see `lw help`", 2)
     end
-    die("unknown command '" .. command .. "' — run `lw help`", 2)
+    -- A close known name (a typo, a plural) is suggested.
+    local near = require("loomworks.cli_options").suggest(command)
+    local hint = ""
+    if #near > 0 then
+      for i, n in ipairs(near) do near[i] = "'" .. n .. "'" end
+      hint = " — did you mean " .. table.concat(near, " or ") .. "?"
+    end
+    die("unknown command '" .. command .. "'" .. hint .. " — run `lw help`", 2)
   end
   -- `settings` edits lw's OWN user configuration (dev-lua, release-url, …). It
   -- is a global command (no workspace needed). NOTE: `config` no longer routes
