@@ -2365,8 +2365,7 @@ the cache marks it used; a running daemon marks its own executable at least
 daily), and never when it is the current pin's, the running executable, or the
 executable of a live workspace daemon (§16.40). Leftover code
 directories of releases before self-contained executables are reported by
-health (§16.31) and removed only by an explicit legacy cleanup
-(`lw cleanup --legacy`, §16.40).
+health (§16.31); lw does not remove them.
 
 **Upgrading through the launcher.** Pin management is a host command, so it runs
 on whichever host is invoked. Run through the repository's launcher
@@ -3297,9 +3296,8 @@ items are listed with the report's other actionable items but, like provider
 per-user data directory is lw's (§16.40 "Housekeeping") and holds legacy code
 directories (§16.40 "Legacy code directories"), health reports one
 **informational** item in the `lw` area: "N code directories of releases
-before self-contained executables in `<data>` — `lw cleanup --legacy` lists
-them", its `detail` the count of each form and how many are past the 30-day
-threshold. It recognises entries exactly as `lw cleanup --legacy` does,
+before self-contained executables in `<data>`", its `detail` the count of
+each form and how many are past the 30-day threshold. It
 reads only `<data>` and `<data>/pinned` one level deep (never sizing a tree),
 removes nothing, and is silent when there are none. It is
 workspace-independent, never runs on the passive `N suggestions` path and
@@ -4782,7 +4780,6 @@ leftover is removed once it is older than the age given, by modification time
 |---|---|---|
 | `<data>/exe/<sha256>.<pid>.<nonce>.dl` | acquiring a cached executable (§16.13) | 24 hours |
 | `<data>/.dl-<ver>.zip`, `<data>/.stage-<ver>/`, `<data>/pinned/.dl-<sha256>-<ver>.zip`, `<data>/pinned/.stage-<sha256>-<ver>/`, `<data>/pinned/lw-<ver>-<asset>.dl` | bundle provisioning by a release before self-contained executables | 24 hours |
-| `<data>/.trash-<nonce>/`, `<data>/pinned/.trash-<nonce>/` | `lw cleanup --legacy` (below) | any age |
 | `<data>/modules/.dl-<name>.zip`, `<data>/modules/.stage-<name>/` | module installation (§16.20) | 24 hours |
 | `<data>/release-notes-seen.tmp`, `<data>/release-notes-seen.tmp<digits>` | recording the seen release (§16.37) | 24 hours |
 | `<data>/device-locks/<serial>.leftover.tmp.<pid>`, `<data>/device-locks/<serial>.lock.reclaim.<nonce>` | device-lock writes and reclaims (§18.7, §19.5) | 24 hours |
@@ -4816,12 +4813,12 @@ These are exact regular files directly in a `.nvim` that is a real directory of 
 their code in directories outside the executable. A self-contained host never
 writes or runs them; while a repository pins such a release, that release
 still provisions them (§16.22). They are reported by health (§16.31) and
-removed only by `lw cleanup --legacy` (below), never by housekeeping:
+never removed by lw, housekeeping included:
 
 | Leftover | Removed |
 |---|---|
-| `<data>/lua-<ver>/` | by `lw cleanup --legacy`, once unused for 30 days |
-| `<data>/pinned/<sha256>/lua-<ver>/`, `<data>/pinned/lw-<ver>-<asset>` | by `lw cleanup --legacy`, once unused for 30 days |
+| `<data>/lua-<ver>/` | not removed |
+| `<data>/pinned/<sha256>/lua-<ver>/`, `<data>/pinned/lw-<ver>-<asset>` | not removed |
 
 A `lua-<ver>` entry is one only when it is a real directory (`lstat`) holding
 a real `loomworks/` directory with a regular file `loomworks/cli.lua`; a
@@ -4879,7 +4876,7 @@ A command-line invocation removes leftovers at the start of its run:
 - **What.** Exactly the leftovers in the tables above whose age has passed,
   and the leftovers in the current workspace's `.lw/tmp/`. Never a cached
   executable (only `lw cleanup --all` prunes them), never a legacy code
-  directory (only `lw cleanup --legacy`), and never a legacy runtime log
+  directory, and never a legacy runtime log
   modified within 30 days.
 - **Bounded.** It reads only the fixed directories above, one level deep. It
   never walks a tree, except a leftover directory it removes. It stops
@@ -4898,7 +4895,7 @@ A command-line invocation removes leftovers at the start of its run:
 #### `lw cleanup`
 
 ```
-lw cleanup [--dry-run | --yes] [--all] [--legacy] [--pinned-older-than <duration>]
+lw cleanup [--dry-run | --yes] [--all] [--pinned-older-than <duration>]
 ```
 
 Lists what `lw` left outside the workspace and, on request, removes it. It
@@ -4925,13 +4922,8 @@ prompts.
   (`<data>/exe/<sha256>/`) — only those — and counts the cached executables
   it keeps. With nothing to remove and no `--all`, the command says what
   `--all` would add.
-- `--legacy` adds the **legacy code directories unused for 30 days**
-  (`<data>/lua-<ver>/`, `<data>/pinned/<sha256>/lua-<ver>/`,
-  `<data>/pinned/lw-<ver>-<asset>`; "Legacy code directories" above) — only
-  those — and counts the ones it keeps. Without it, a run that finds any says
-  what `--legacy` would add.
-- `--pinned-older-than <duration>` sets that 30-day threshold, for `--all`
-  and `--legacy` alike, and implies the cached-executable part of `--all`. A
+- `--pinned-older-than <duration>` sets that 30-day threshold for `--all`
+  and implies the cached-executable part of `--all`. A
   duration is a whole number of seconds, or a whole number with `s`, `m`, `h`
   or `d` (`90d`, `12h`). An invalid duration is a usage error.
 - A `--yes` run also sets the housekeeping stamp.
