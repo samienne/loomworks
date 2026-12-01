@@ -137,7 +137,7 @@ M.LOAD_WAIT_MS = 45000
 ---   `changed`, the baseline the next check compares with; nil while /lsp has no subscriber
 --- @field _lsp_force boolean|nil an owned database was written during a model segment: the deferred check
 ---   sends `changed` even when the state is unchanged (a raised `db_rev`)
---- @field _lsp_listeners table<string, function> the `lsp_database_written` / `lsp_ready` / `tools_detected`
+--- @field _lsp_listeners table<string, function> the `lsp_database_written` / `lsp_database_state` / `lsp_ready` / `tools_detected`
 ---   event handlers
 --- @field _late_tools { ws: table, rows: table }|nil a toolchain detection a write started that did not finish
 ---   within its wait (`tools_late`): the model and its toolchain rows before the write
@@ -191,6 +191,14 @@ function M.attach(server, host)
         lsp_database_written = function(d)
             if type(d) == "table" and d.workspace ~= nil and d.workspace == (self:header_model()) then
                 pcall(core_ifaces.lsp_check, self, true)
+            end
+        end,
+        -- A database refresh requested or settled without a write: its
+        -- entries' `db_fresh` / `db_error` may have moved (`changed` only
+        -- when the state differs).
+        lsp_database_state = function(d)
+            if type(d) == "table" and d.workspace ~= nil and d.workspace == (self:header_model()) then
+                pcall(core_ifaces.lsp_check, self)
             end
         end,
         lsp_ready = function() pcall(core_ifaces.lsp_check, self) end,

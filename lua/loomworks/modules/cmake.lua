@@ -3989,13 +3989,16 @@ end
 --- half-written database and the previous one stays readable until the swap.
 --- The project build directory is never written to.
 ---
---- `done(changed, count)` fires exactly once when the run settles: `changed`
---- is true iff the database was actually (re)written; `count` is the entry
---- count on success, nil when there was no codemodel reply (never configured).
+--- `done(changed, count, err)` fires exactly once when the run settles:
+--- `changed` is true iff the database was actually (re)written; `count` is the
+--- entry count on success, nil otherwise; `err` is the reason when the run
+--- failed (the database could not be opened, a phase threw, the rename
+--- failed), nil on success and when there was no codemodel reply (never
+--- configured: not a failure).
 --- @param build_dir string absolute build directory (holds the file-api reply)
 --- @param out_dir string loomworks-owned directory to write into
 --- @param opts? { variant?: string, config_name?: string, compiler?: string, scandir?: fun(dir: string): table[] }
---- @param done? fun(changed: boolean, count: integer|nil)
+--- @param done? fun(changed: boolean, count: integer|nil, err: string|nil)
 function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
     opts = opts or {}
     done = done or function() end
@@ -4030,10 +4033,10 @@ function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
     local ti, wi = 0, 0
     local phase = "read" -- read → entries → walk → headers → write → (finish)
 
-    local function finish_ok(count)
+    local function finish_ok(count, err)
         -- Stamp only a database that was actually written (§12.4).
         if count ~= nil then pcall(cc_write_stamp, out_dir) end
-        done(count ~= nil, count)
+        done(count ~= nil, count, count == nil and (err or "compile_commands write failed") or nil)
     end
 
     local function slice()
@@ -4108,7 +4111,7 @@ function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
                         require("loomworks.log").default():warn(
                             "cmake: compile_commands write failed: %s", werr or "?")
                         stop = true
-                        done(false, nil)
+                        done(false, nil, "cannot write compile_commands.json: " .. tostring(werr or "?"))
                         return
                     end
                     writer = w
@@ -4128,8 +4131,9 @@ function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
                     stop = true
                     -- Atomic publish (async rename). Only on a clean swap is the
                     -- database considered (re)written (changed = true).
-                    cc_writer_finish(writer, function(okk)
-                        finish_ok(okk and total or nil)
+                    cc_writer_finish(writer, function(okk, ferr)
+                        finish_ok(okk and total or nil,
+                            "cannot publish compile_commands.json: " .. tostring(ferr or "?"))
                     end)
                     return -- finish is asynchronous; do not re-schedule
                 end
@@ -4145,7 +4149,7 @@ function M.generate_compile_commands_async(build_dir, out_dir, opts, done)
                 pcall(uv.fs_close, writer.fd)
                 pcall(uv.fs_unlink, writer.tmp)
             end
-            done(false, nil)
+            done(false, nil, "compile_commands generation error: " .. tostring(err))
             return
         end
         if not stop then vim.schedule(slice) end
@@ -4245,7 +4249,7 @@ end
 --- In-flight generation registry for single-flight per out_dir. Keyed
 --- by the normalized (lowercased) out_dir. Each record collects every caller's
 --- `done` and a `dirty` flag set when a fresh trigger lands mid-run.
---- @type table<string, { dirty: boolean, dones: fun(changed: boolean)[] }>
+--- @type table<string, { dirty: boolean, dones: fun(changed: boolean, err: string|nil)[] }>
 local _cc_in_progress = {}
 
 --- Whether the reply index is newer than the generated file, the file is
@@ -4270,9 +4274,9 @@ end
 --- it decides to rebuild is the heavy reconstruction dispatched — and that runs
 --- ASYNCHRONOUSLY and SINGLE-FLIGHT per out_dir, never blocking the UI.
 ---
---- `done(changed)` is invoked once when the request settles: false when the DB
---- was already fresh (or there is nothing to generate), true iff it was
---- actually (re)written. Overlapping requests for the same out_dir coalesce
+--- `done(changed, err)` is invoked once when the request settles: false when
+--- the DB was already fresh (or there is nothing to generate), true iff it was
+--- actually (re)written; `err` is the last run's failure (nil on success). Overlapping requests for the same out_dir coalesce
 --- onto the in-flight run (their `done`s all fire on settle) and mark it dirty;
 --- on settle a dirty run re-checks the guard and regenerates exactly once more
 --- if still stale.
@@ -4283,7 +4287,7 @@ end
 --- @param build_dir string
 --- @param out_dir string
 --- @param opts? { variant?: string, config_name?: string, compiler?: string, scandir?: fun(dir: string): table[] }
---- @param done? fun(changed: boolean)
+--- @param done? fun(changed: boolean, err: string|nil)
 --- @return boolean scheduled whether a regeneration was needed and scheduled
 function M.refresh_generated_cc(build_dir, out_dir, opts, done)
     done = done or function() end
@@ -4308,15 +4312,18 @@ function M.refresh_generated_cc(build_dir, out_dir, opts, done)
     rec = { dirty = false, dones = { done } }
     _cc_in_progress[key] = rec
     local any_changed = false
+    -- The last run's failure: a re-run that succeeds clears it.
+    local last_err = nil
 
     local function settle()
         _cc_in_progress[key] = nil
-        for _, d in ipairs(rec.dones) do pcall(d, any_changed) end
+        for _, d in ipairs(rec.dones) do pcall(d, any_changed, last_err) end
     end
 
     local function run()
-        M.generate_compile_commands_async(build_dir, out_dir, opts, function(changed)
+        M.generate_compile_commands_async(build_dir, out_dir, opts, function(changed, _, err)
             if changed then any_changed = true end
+            last_err = err
             -- A trigger landed mid-run: re-run the mtime guard and regenerate
             -- exactly once more, only if still stale. `dirty` is consumed here
             -- (one-shot) so a still-stale guard can never loop.
@@ -4338,10 +4345,11 @@ end
 --- owned clangd database for a build dir if stale — asynchronous and
 --- non-blocking. Core calls this after a successful configure/build and
 --- on a reply-dir watch signal. `ctx`: `build_dir`, `workspace_root`, and
---- optionally `variant` / `compiler`. `done(changed)` forwards the completion
---- signal so core can re-resolve LSP wiring when the DB was newly written.
+--- optionally `variant` / `compiler`. `done(changed, err)` forwards the
+--- completion signal so core can re-resolve LSP wiring when the DB was newly
+--- written, and report a failed regeneration (`err`) as the entry's `db_error`.
 --- @param ctx { build_dir: string, workspace_root: string, variant?: string, compiler?: string }
---- @param done? fun(changed: boolean)
+--- @param done? fun(changed: boolean, err: string|nil)
 function M.refresh_lsp_database(ctx, done)
     done = done or function() end
     if type(ctx) ~= "table" then vim.schedule(function() done(false) end); return end
@@ -4367,6 +4375,28 @@ function M.lsp_database_watch_path(ctx)
     local reply = ctx.build_dir .. "/.cmake/api/v1/reply"
     if not uv.fs_stat(reply) then return nil end
     return reply
+end
+
+--- Whether the owned database the entry reads is current with its build
+--- dir's last configure (core §8.4, cmake spec §12.4): the clangd entry
+--- pointed at the owned directory of `ctx.build_dir` only — nil for the
+--- qmlls entry, an opted-out (`compile_commands_generated = false`) or
+--- redirected database, and when there is no reply index. The same cheap
+--- synchronous guard `refresh_generated_cc` gates on; never generates.
+--- @param ctx { build_dir: string, workspace_root: string, entry: table }
+--- @return boolean|nil
+function M.lsp_database_fresh(ctx)
+    if type(ctx) ~= "table" or type(ctx.build_dir) ~= "string"
+        or type(ctx.workspace_root) ~= "string" then return nil end
+    local e = ctx.entry
+    if type(e) ~= "table" or e.server ~= "clangd" or type(e.compile_commands_dir) ~= "string" then
+        return nil
+    end
+    local out_dir = generated_cc_dir(ctx.workspace_root, ctx.build_dir)
+    if norm_path(e.compile_commands_dir):lower() ~= norm_path(out_dir):lower() then return nil end
+    local stale = cc_is_stale(ctx.build_dir, out_dir)
+    if stale == nil then return nil end
+    return not stale
 end
 
 --- Redetermine the compile command the owned

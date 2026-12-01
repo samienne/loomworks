@@ -966,6 +966,73 @@ describe("cmake generated-cc freshness", function()
             cmake.lsp_database_watch_path({ build_dir = build_dir }))
         assert.is_nil(cmake.lsp_database_watch_path({ build_dir = tmp .. "/nope" }))
     end)
+
+    --- Settle `refresh_lsp_database` for `build_dir` under `root`; returns
+    --- `changed, err` as its `done` reports them.
+    local function await_lsp_refresh(root)
+        local changed, err, settled = nil, nil, false
+        cmake.refresh_lsp_database({ build_dir = build_dir, workspace_root = root, variant = "Debug" },
+            function(c, e) changed, err, settled = c, e, true end)
+        assert.is_true(vim.wait(30000, function() return settled end, 5),
+            "refresh_lsp_database never settled")
+        return changed, err
+    end
+
+    it("lsp_database_fresh: stale before generation and after a reconfigure, fresh after (§12.4)", function()
+        local root = tmp .. "/ws"
+        local owned = cmake.lsp_database_dir({ build_dir = build_dir, workspace_root = root })
+        local entry = { server = "clangd", compile_commands_dir = owned }
+        local function fresh(e)
+            return cmake.lsp_database_fresh({ build_dir = build_dir, workspace_root = root, entry = e or entry })
+        end
+        assert.is_false(fresh(), "no database yet")
+        local changed, err = await_lsp_refresh(root)
+        assert.is_true(changed)
+        assert.is_nil(err)
+        set_reply_mtime(os.time() - 100)
+        assert.is_true(fresh(), "current after the regeneration")
+        -- A reconfigure rewrites the reply index after the database.
+        uvx.fs_utime(owned .. "/compile_commands.json", os.time() - 100, os.time() - 100)
+        set_reply_mtime(os.time() + 100)
+        assert.is_false(fresh(), "stale after a configure")
+        -- Entries that read no owned database report nothing.
+        assert.is_nil(fresh({ server = "qmlls", build_dir = build_dir }))
+        assert.is_nil(fresh({ server = "clangd", compile_commands_dir = build_dir }), "opted out / redirected")
+        assert.is_nil(fresh({ server = "clangd" }), "unconfigured: no database location")
+        assert.is_nil(cmake.lsp_database_fresh({ build_dir = tmp .. "/nope", workspace_root = root,
+            entry = { server = "clangd", compile_commands_dir = cmake.lsp_database_dir(
+                { build_dir = tmp .. "/nope", workspace_root = root }) } }), "no reply index")
+    end)
+
+    it("a failed regeneration settles done(false, err); a later success clears it", function()
+        local root = tmp .. "/ws"
+        -- `.lw/cache` is a file: the owned directory cannot be created.
+        vim.fn.mkdir(root .. "/.lw", "p")
+        local f = assert(io.open(root .. "/.lw/cache", "w")); f:write("x"); f:close()
+        local changed, err = await_lsp_refresh(root)
+        assert.is_false(changed)
+        assert.is_string(err)
+        assert.matches("compile_commands", err)
+        local owned = cmake.lsp_database_dir({ build_dir = build_dir, workspace_root = root })
+        assert.is_false(cmake.lsp_database_fresh({ build_dir = build_dir, workspace_root = root,
+            entry = { server = "clangd", compile_commands_dir = owned } }), "still stale: retried next trigger")
+        os.remove(root .. "/.lw/cache")
+        changed, err = await_lsp_refresh(root)
+        assert.is_true(changed)
+        assert.is_nil(err)
+    end)
+
+    it("no codemodel reply (never configured) is not a failure", function()
+        vim.fn.delete(build_dir .. "/.cmake/api/v1/reply/codemodel-v2-x.json")
+        local changed, count, err, settled = nil, nil, nil, false
+        cmake.generate_compile_commands_async(build_dir, out_dir, {}, function(c, n, e)
+            changed, count, err, settled = c, n, e, true
+        end)
+        assert.is_true(vim.wait(30000, function() return settled end, 5))
+        assert.is_false(changed)
+        assert.is_nil(count)
+        assert.is_nil(err)
+    end)
 end)
 
 -- ---------------------------------------------------------------------------

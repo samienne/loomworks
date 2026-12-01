@@ -89,7 +89,61 @@ describe("LspConfig/1 in the daemon (§19.20)", function()
     before_each(function() writes = 0 end)
     after_each(function()
         shell.refresh_lsp_database = nil
+        shell.lsp_database_fresh = nil
         trust._set_key_path(nil)
+    end)
+
+    it("reports the owned database's freshness and a failed regeneration (db_fresh, db_error), each move sending changed", function()
+        -- A module that owns its database and reports its freshness (§8.4):
+        -- the second refresh fails, the others write it.
+        local fresh_now = false
+        shell.lsp_database_fresh = function(ctx)
+            if ctx.entry.server ~= "clangd" then return nil end
+            return fresh_now
+        end
+        shell.refresh_lsp_database = function(ctx, done)
+            writes = writes + 1
+            if writes == 2 then
+                vim.schedule(function()
+                    fresh_now = false
+                    done(false, "boom: cannot write")
+                end)
+                return
+            end
+            vim.fn.mkdir(ctx.build_dir, "p")
+            local f = assert(io.open(ctx.build_dir .. "/compile_commands.json", "w"))
+            f:write("[]")
+            f:close()
+            vim.schedule(function()
+                fresh_now = true
+                done(true)
+            end)
+        end
+        local key = H.tmp() .. "/trust.key"
+        local root = fixture(key)
+        local entry = function(fresh, err)
+            return { server = "clangd", db_state = "ready", db_fresh = fresh,
+                db_error = err or { ["$absent"] = true } }
+        end
+        local function get(req_id, fresh, err)
+            return {
+                changed(),
+                lsp(req_id, "get"),
+                ok(req_id, { state = "loaded", ready = true,
+                    projects = { { project = "app", entries = { entry(fresh, err) } },
+                        { project = "lib", entries = {} } } }),
+            }
+        end
+        local a, b = run({
+            name = "db_fresh and db_error", allow = { { kind = "task" },
+                { kind = "signal", object = "/lsp", name = "changed" } },
+            steps = steps(SUBSCRIBE, { lsp(2, "get"), ok(2, { state = "unloaded" }) },
+                op(3, "configure"), get(4, true),
+                op(5, "build"), get(6, false, "boom: cannot write"),
+                op(7, "build"), get(8, true)),
+        }, root, key)
+        assert.is_true(a, b)
+        assert.equals(3, writes)
     end)
 
     it("an active configured unit's entry is ready with its db_dir; each owned database written raises db_rev and sends changed", function()
