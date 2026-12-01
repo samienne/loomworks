@@ -6244,5 +6244,29 @@ do
   end
 end
 
+do -- self-update "what's new" pointer (spec 16.37)
+  local bs = require("boot.bootstrap")
+  eq(bs.whats_new_pointer("0.2.0-beta.9", "0.2.1", "global"),
+    "what's new: lw release-notes --since 0.2.0-beta.9", "self-update pointer for a newer release")
+  eq(bs.whats_new_pointer("0.2.0", "0.2.1", "lw.sh"),
+    "what's new: ./lw.sh release-notes --since 0.2.0", "pointer uses the invoked form")
+  eq(bs.whats_new_pointer("0.2.1", "0.2.1", "global"), nil, "no pointer when the version is unchanged")
+  eq(bs.whats_new_pointer("0.2.1", "0.2.0", "global"), nil, "no pointer for a downgrade")
+  eq(bs.whats_new_pointer(nil, "0.2.1", "global"), nil, "no pointer without an old version")
+  eq(bs.whats_new_pointer("0.1.30", "0.1.40", "global"), nil, "no pointer for a release without notes")
+
+  local sb = paths.norm(root .. "/tests/.tmp-whatsnew"); paths.rm_rf(sb); paths.mkdirp(sb)
+  local saved = paths.data_dir
+  paths.data_dir = function() return sb end
+  bs.mark_release_seen("0.2.1")
+  bs.mark_release_seen("0.2.0")
+  paths.data_dir = saved
+  local f = io.open(sb .. "/release-notes-seen", "rb")
+  local seen = f and f:read("*a"):gsub("%s+", "")
+  if f then f:close() end
+  eq(seen, "0.2.1", "mark_release_seen records the version, raise-only")
+  paths.rm_rf(sb)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

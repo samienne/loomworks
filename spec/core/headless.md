@@ -4350,6 +4350,12 @@ per-user data directory. It is only ever raised, never lowered, and it is
 recorded when the release-notes command prints notes as text and when the
 upgrade notice is shown. Failing to read or write it is silent.
 
+A **self-update** that replaces the executable with a newer release that carries
+release notes (§16.37's first release onward) prints the same pointer a pin
+move prints (§16.24) on the line after its `updated lw <old> -> <new>` line
+(`what's new: lw release-notes --since <old>`) and records the new version as
+seen, so the upgrade notice does not repeat it on the next interactive run.
+
 **Upgrade notice.** A command run by the installed release executable — acquired
 by self-update or installation, not pinned (§16.21) — whose running version is
 newer than the last-seen version prints **one line** to standard error before
