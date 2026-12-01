@@ -350,6 +350,41 @@ local SIGNED = "hashes from the signed SHA256SUMS, signature verified"
 --- what changed; an older target release could not run it.
 M.RELEASE_NOTES_SINCE = "0.1.41-0"
 
+--- The "what's new" pointer line for a move from `old` to `new` (a pin move or
+--- a self-update): the command that shows what changed, or nil when the move is
+--- not to a newer release or the new release carries no release notes. A
+--- pointer, not the notes.
+--- @param invoked string|nil how lw was invoked (launcher_check.cmd form)
+--- @return string|nil
+function M.whats_new_pointer(old, new, invoked)
+  local pin = require("boot.pin")
+  local cmd = require("boot.launcher_check").cmd
+  if not (old and new and pin.valid_version(old) and pin.valid_version(new)) then return nil end
+  if not paths.version_gt(new, old) or paths.version_gt(M.RELEASE_NOTES_SINCE, new) then return nil end
+  return "what's new: " .. cmd(invoked, "release-notes --since " .. old)
+end
+
+--- Record `version` as the last-seen release (spec 16.37), raise-only, so the
+--- upgrade notice does not repeat a pointer already printed. Silent on failure.
+function M.mark_release_seen(version)
+  pcall(function()
+    local dir = paths.data_dir()
+    local file = dir .. "/release-notes-seen"
+    local f = io.open(file, "rb")
+    local cur = f and f:read("*a"):gsub("%s+", "") or nil
+    if f then f:close() end
+    if cur and cur ~= "" and not paths.version_gt(version, cur) then return end
+    local tmp = file .. ".tmp" .. tostring(math.random(100000, 999999))
+    local w = assert(io.open(tmp, "wb"))
+    w:write(version .. "\n")
+    w:close()
+    if not os.rename(tmp, file) then
+      os.remove(file)
+      if not os.rename(tmp, file) then os.remove(tmp) end
+    end
+  end)
+end
+
 -- ---------------------------------------------------------------------------
 -- Operations
 -- ---------------------------------------------------------------------------
@@ -451,10 +486,8 @@ function M.install(start, opts)
   elseif old_v and old_v ~= version then
     out[#out + 1] = "lw.pin: " .. old_v .. " -> " .. version .. "; " .. SIGNED
     -- A pointer, not the notes: the new bundle is not acquired here.
-    if pin.valid_version(old_v) and paths.version_gt(version, old_v)
-        and not paths.version_gt(M.RELEASE_NOTES_SINCE, version) then
-      out[#out + 1] = "what's new: " .. cmd(opts.invoked, "release-notes --since " .. old_v)
-    end
+    local ptr = M.whats_new_pointer(old_v, version, opts.invoked)
+    if ptr then out[#out + 1] = ptr end
   elseif old_v then
     out[#out + 1] = "lw.pin: " .. version .. " hashes updated; " .. SIGNED
   else

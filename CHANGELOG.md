@@ -40,6 +40,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
   prints a notice on stderr. A new profile is always created local, so
   drop the flag; pass `--shared` to share it. (#217)
 
+### Fixed
+
+- `lw self-update` now prints a `what's new: lw release-notes --since <old>`
+  pointer after the `updated lw <old> -> <new>` line, as a pin move does, and
+  the later upgrade notice no longer repeats it. (#218)
+
 ## 0.2.4 - 2026-11-30
 
 A patch release: a HarmonyOS app's device log options can be set again,

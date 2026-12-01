@@ -512,6 +512,11 @@ elseif host_command == "self-update" then
     io.write("lw: updated lw " .. (h.from or "(unknown version)") .. " -> " ..
       h.to .. " (" .. h.exe .. ")\n")
     if h.hint then io.write("lw: note: " .. h.hint .. "\n") end
+    local ptr = require("boot.bootstrap").whats_new_pointer(h.from, h.to, "global")
+    if ptr then
+      io.write("lw: " .. ptr .. "\n")
+      require("boot.bootstrap").mark_release_seen(h.to)
+    end
     save_channel()
     exit(0)
   elseif h.status == "current" then
