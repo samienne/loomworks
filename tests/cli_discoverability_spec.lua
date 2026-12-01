@@ -475,3 +475,27 @@ describe("`lw help` index completeness (§16.38)", function()
     assert.is_truthy(t:find("\n  release-notes ", 1, true), t)
   end)
 end)
+
+describe("unknown command suggestions (#152)", function()
+  local nows
+  before_each(function() nows = tempdir() end)
+  after_each(function() vim.fn.delete(nows, "rf") end)
+
+  it("a plural suggests the singular", function()
+    local r = run_main({ "targets" }, nows)
+    assert.equals(2, r.exit_code)
+    assert.is_truthy(r.stderr:find("unknown command 'targets' — did you mean 'target'? — run `lw help`", 1, true), r.stderr)
+  end)
+
+  it("a typo suggests the near command", function()
+    local r = run_main({ "buidl" }, nows)
+    assert.equals(2, r.exit_code)
+    assert.is_truthy(r.stderr:find("did you mean 'build'", 1, true), r.stderr)
+  end)
+
+  it("a name with nothing near has no suggestion", function()
+    local r = run_main({ "frobnicate" }, nows)
+    assert.equals(2, r.exit_code)
+    assert.is_nil(r.stderr:find("did you mean", 1, true), r.stderr)
+  end)
+end)

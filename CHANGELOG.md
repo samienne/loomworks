@@ -28,6 +28,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
 
 ## Unreleased
 
+### Added
+
+- An unknown `lw` command now suggests the closest known one, so `lw targets`
+  says "did you mean 'target'?". The exit code and the rest of the error are
+  unchanged. (#152)
+
 ## 0.2.4 - 2026-11-30
 
 A patch release: a HarmonyOS app's device log options can be set again,
