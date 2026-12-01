@@ -981,6 +981,8 @@ All three funnel through the same mtime-gated, single-flight, side-effect-idempo
 
 **Completion signal.** Because generation is asynchronous, the owned `compile_commands.json` may first appear *after* a clangd client is already wired for a build directory. When a regeneration actually writes the database, the module reports completion to core (§8.4 `refresh_lsp_database`'s `done` callback) and core forwards a targeted LSP re-resolution for the affected ConfigUnit's projects. In the common case the database already existed on disk (atomic-rename replacement, §12.2), so the client already started with `--compile-commands-dir` and clangd merely auto-reloads the new content — no re-resolution needed. The signal matters only when the database went from **absent to present** (e.g. a project's first-ever configure), letting clangd pick up the directory it previously had no file for without the user reopening the buffer.
 
+**Freshness and failures in the LSP state.** The module implements `lsp_database_fresh` (core §8.4) with the same guard: for the clangd entry whose `compile_commands_dir` is the owned directory of `db_dir`, it answers `true` when the guard finds the database current, `false` when it would regenerate (the reply index is newer, the database is absent or its stamp is not current), and `nil` when there is no reply index. It answers `nil` for the qmlls entry, under `compile_commands_generated = false` and under a `compile_commands_from` redirect (no owned database is read), so those entries carry no `db_fresh`. A regeneration that fails — the database cannot be opened for writing, a phase of the reconstruction throws, or the final rename fails — settles `refresh_lsp_database` with `done(false, err)` carrying the reason, which core reports as the entry's `db_error`; the previous database (if any) stays in place, and the guard still finds it stale, so the next trigger retries. A database written whose stamp (§12.4) cannot be written settles `done(true, err)`: it is in place, but without a current stamp the guard finds it stale, so it is reported with `db_fresh = false` and the stamp failure as `db_error`, and the next trigger retries. Coalesced requests (§12.4 single-flight) settle with the last run's `err`, so a re-run that fails after an earlier run wrote the database settles `done(true, err)` too. A run with no codemodel reply (never configured, or a reply index without a code model) is not a failure: it writes nothing and reports no error, and the entry carries `db_fresh = false` without a `db_error` until a configure yields a code model.
+
 ### 12.5 Scope
 
 This applies to the cmake module only. **meson gets the same owned-database
@@ -990,7 +992,9 @@ for every compiler (including MSVC), so the field is not present on meson
 configurations. Because meson does not build an owned database, it does **not**
 implement `compile_command_for` (core §8.4); a per-file command query against a
 meson project reports that loomworks does not own the command rather than
-parsing meson's native database.
+parsing meson's native database. Nor does it implement
+`refresh_lsp_database` or `lsp_database_fresh`: its entries carry no
+`db_fresh` or `db_error` (freshness unknown, core §8.4).
 
 ### 12.6 Per-file command query (`compile_command_for`)
 

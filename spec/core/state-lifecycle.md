@@ -1005,6 +1005,7 @@ Events are the primary mechanism for cross-component communication.
 | `tools_detected`       | `tools_by_type` | Tool detection completed |
 | `lsp_ready`            | (none) | Active profile's owned LSP databases generated/settled — releases the deferred-LSP gate ([loomworks.nvim `spec/plugin.md` §9.7](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)) |
 | `lsp_database_written` | `{ workspace, db_dir }` | An owned LSP database was (re)written (§8.4 `refresh_lsp_database`'s `done(true)`), after its `db_rev` was raised — the daemon's `LspConfig/1` `changed` ([API.md](../protocol/API.md) §13) |
+| `lsp_database_state` | `{ workspace, db_dir }` | A refresh of `db_dir`'s owned LSP database was requested, or settled without a write (a no-op, or a failure recorded as the entries' `db_error`, §8.4) — the entries' `db_fresh` / `db_error` may have moved: the daemon re-checks the LSP state and sends `LspConfig/1` `changed` when it differs ([API.md](../protocol/API.md) §13) |
 | `lsp_buf_state_changed` | `{ bufnr, server, state }` | A buffer's per-server LSP status ([loomworks.nvim `spec/plugin.md` §9.8](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration): `none` / `held` / `ok` / `withheld_*`) changed; emitted scheduled, followed by a statusline redraw. `state` is the status for that one `server`, not the aggregated per-buffer status (`loomworks.lsp_buf_state(bufnr)`) |
 | `devices_changed`      | `Device[]` | Device scan completed |
 

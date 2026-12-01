@@ -33,6 +33,12 @@ tests/release_notes_spec.lua and scripts/release/release_notes.py check it):
 - An unknown `lw` command now suggests the closest known one, so `lw targets`
   says "did you mean 'target'?". The exit code and the rest of the error are
   unchanged. (#216)
+- The LSP configuration (`LspConfig/1`) tells clients whether the clangd
+  compile-commands database is current: each clangd entry of a cmake
+  project carries `db_fresh` (false while the database is stale after a
+  configure or missing) and, when its regeneration failed, `db_error` with
+  the reason, so the editor can hold clangd back and say why. Both are
+  optional; older clients ignore them. (#219)
 
 ### Changed
 

@@ -145,6 +145,61 @@ describe("lsp_config", function()
         assert.equals(0, lsp_config.db_rev(nil, "/ws/b/P"))
     end)
 
+    it("sets db_fresh from the module's lsp_database_fresh and db_error per db_dir, re-read on a memo hit", function()
+        local ws = fake_ws({ P = { build_dir = "/ws/b/P", configured = true } })
+        local p = fake_project(ws, "P", function(proj)
+            local out = clangd_entry("/ws/P")
+            out[2] = { server = "qmlls", root_dir = "/ws/P" }
+            return out
+        end)
+        local fresh_now = false
+        local seen
+        p._module.impl.lsp_database_fresh = function(ctx)
+            seen = ctx
+            if ctx.entry.server ~= "clangd" then return nil end
+            return fresh_now
+        end
+        local e = lsp_config.entries(ws, p)
+        assert.is_false(e[1].db_fresh)
+        assert.is_nil(e[1].db_error)
+        assert.equals("/ws/b/P", seen.build_dir)
+        assert.equals("/ws", seen.workspace_root)
+        assert.is_nil(e[2].db_fresh, "an entry reading no owned database reports nothing")
+
+        assert.is_true(lsp_config.set_db_error(ws, "/ws/b/P/", "boom"))
+        assert.is_false(lsp_config.set_db_error(ws, "/ws/b/P", "boom"), "unchanged")
+        e = lsp_config.entries(ws, p)
+        assert.equals(1, p.calls, "freshness and failures are no memo determinants")
+        assert.equals("boom", e[1].db_error)
+        assert.is_nil(e[2].db_error, "only on an entry that carries db_fresh")
+
+        fresh_now = true
+        assert.is_true(lsp_config.set_db_error(ws, "/ws/b/P", nil))
+        e = lsp_config.entries(ws, p)
+        assert.is_true(e[1].db_fresh)
+        assert.is_nil(e[1].db_error)
+    end)
+
+    it("leaves db_fresh / db_error absent without the hook, when it throws, and when unconfigured", function()
+        local map = { P = { build_dir = "/ws/b/P", configured = true } }
+        local ws = fake_ws(map)
+        local p = fake_project(ws, "P", function() return clangd_entry("/ws/P") end)
+        lsp_config.set_db_error(ws, "/ws/b/P", "boom")
+        local e = lsp_config.entries(ws, p)[1]
+        assert.is_nil(e.db_fresh)
+        assert.is_nil(e.db_error, "no db_error without db_fresh")
+        p._module.impl.lsp_database_fresh = function() error("x") end
+        e = lsp_config.entries(ws, p)[1]
+        assert.is_nil(e.db_fresh)
+        p._module.impl.lsp_database_fresh = function() return true end
+        map.P.configured = false
+        lsp_config.clear_memo()
+        e = lsp_config.entries(ws, p)[1]
+        assert.equals("unconfigured", e.db_state)
+        assert.is_nil(e.db_fresh)
+        assert.is_nil(e.db_error)
+    end)
+
     it("memoizes on content and recomputes when a determinant moves", function()
         local map = { P = { build_dir = "/ws/b/P", configured = false } }
         local ws = fake_ws(map)
@@ -236,5 +291,88 @@ describe("lsp_config", function()
     it("norm folds separators and trailing slashes", function()
         assert.equals(lsp_config.norm("/a/b"), lsp_config.norm("/a/b/"))
         assert.equals(lsp_config.norm("/a/b"), lsp_config.norm("\\a\\b"))
+    end)
+end)
+
+describe("Workspace:_refresh_lsp_database_for records db_error and emits lsp_database_state (core 8.4)", function()
+    local Workspace = require("loomworks.workspace").Workspace
+
+    --- A fake model whose unit's module settles each refresh with `result()`
+    --- (changed, err), or throws when it returns "throw"; records events.
+    local function setup(result)
+        local events = {}
+        local watched
+        local ws = {
+            root = "/ws",
+            _core = { _deps = { events = { emit = function(name, d) events[#events + 1] = { name, d } end } } },
+            _tracker = { watch_signal = function(_, path, fn) watched = { path, fn } end },
+            generates_lsp_databases = function() return true end,
+        }
+        local mod = {
+            refresh_lsp_database = function(_, done)
+                local c, e = result()
+                if c == "throw" then error("kaboom") end
+                done(c, e)
+            end,
+            lsp_database_watch_path = function() return "/ws/b/P/reply" end,
+        }
+        local unit = {
+            _project = { _module = { impl = mod } },
+            build_dir = function() return "/ws/b/P" end,
+            variant = function() return "Debug" end,
+        }
+        return ws, unit, events, function() return watched end
+    end
+    local function names(events)
+        return vim.tbl_map(function(e) return e[1] end, events)
+    end
+
+    it("a failure records db_error; a write clears it", function()
+        local out = { false, "boom" }
+        local ws, unit, events = setup(function() return out[1], out[2] end)
+        local settled = 0
+        Workspace._refresh_lsp_database_for(ws, unit, function() settled = settled + 1 end)
+        assert.equals("boom", lsp_config.db_error(ws, "/ws/b/P"))
+        assert.equals(1, settled, "the readiness gate still settles on a failure")
+        assert.same({ "lsp_database_state", "lsp_database_state" }, names(events),
+            "on the request and on the settle without a write")
+        assert.equals("/ws/b/P", events[2][2].db_dir)
+        assert.equals(ws, events[2][2].workspace)
+
+        out = { true, nil }
+        events = {}
+        local ws2events = events
+        ws._core._deps.events.emit = function(name, d) ws2events[#ws2events + 1] = { name, d } end
+        Workspace._refresh_lsp_database_for(ws, unit)
+        assert.is_nil(lsp_config.db_error(ws, "/ws/b/P"))
+        assert.equals(1, lsp_config.db_rev(ws, "/ws/b/P"))
+        assert.same({ "lsp_database_state", "lsp_database_written" }, names(ws2events))
+    end)
+
+    it("a write that settles with a failure (an earlier coalesced run wrote it) still records db_error", function()
+        local out = { true, "boom: re-run failed" }
+        local ws, unit, events = setup(function() return out[1], out[2] end)
+        Workspace._refresh_lsp_database_for(ws, unit)
+        assert.equals("boom: re-run failed", lsp_config.db_error(ws, "/ws/b/P"))
+        assert.equals(1, lsp_config.db_rev(ws, "/ws/b/P"), "the write still raises db_rev")
+        assert.same({ "lsp_database_state", "lsp_database_written" }, names(events))
+    end)
+
+    it("a no-op settle clears a recorded failure; a throw is a failure; the watch path reports too", function()
+        local out = { "throw" }
+        local ws, unit, events, watched = setup(function() return out[1], out[2] end)
+        local settled = 0
+        Workspace._refresh_lsp_database_for(ws, unit, function() settled = settled + 1 end)
+        assert.matches("kaboom", lsp_config.db_error(ws, "/ws/b/P"))
+        assert.equals(1, settled)
+        out = { false, nil }
+        local n = #events
+        watched()[2]()
+        assert.is_nil(lsp_config.db_error(ws, "/ws/b/P"), "a settle without a failure clears it")
+        assert.same({ "lsp_database_state", "lsp_database_state" },
+            { events[n + 1][1], events[n + 2][1] })
+        out = { false, "again" }
+        watched()[2]()
+        assert.equals("again", lsp_config.db_error(ws, "/ws/b/P"))
     end)
 end)

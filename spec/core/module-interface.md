@@ -510,6 +510,8 @@ Entry shape (core-defined fields):
 | `root_dir` | Absolute path used for root_dir matching and client scoping |
 | `db_state` | *(optional)* `"ready"` or `"unconfigured"`. `"unconfigured"` when the unit that would supply this entry's build-directory-derived inputs (its compilation database in particular) is **not configured on this machine** (§17.8), or there is no active profile / no active unit for the project; the entry then carries **no** database location ([loomworks.nvim `spec/plugin.md` [loomworks.nvim `spec/plugin.md` §9.1](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)). `"ready"` when that unit is configured here. Whether a configured unit's database actually exists yet is not part of this field — the integration checks that itself ([loomworks.nvim `spec/plugin.md` [loomworks.nvim `spec/plugin.md` §9.3](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration) `withhold_reason`) |
 | `db_dir` | *(optional)* The build directory whose owned database (`refresh_lsp_database` below) this entry reads — another unit's build directory when the module redirects its database there (a cross-configuration reference). When omitted, core sets it to the project's active build directory (absent when there is none). Core matches database writes against it (the completion nudge, `done` below) and keys the entry's database revision by it ([API.md](../protocol/API.md) §13); it does not locate the database for the server (that remains the integration's fields, [loomworks.nvim `spec/plugin.md` §9.1](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)) |
+| `db_fresh` | *(set by core, never by the module)* Whether the owned database this entry reads is current with its build directory's last configure: `true` current, `false` not yet regenerated from the build directory's current configure output — stale or absent, whether a regeneration is pending or running, failed (then usually with a `db_error`), or the configure output does not yet allow one (no error). Core asks the module's `lsp_database_fresh` (below) each time it builds the state, so it is never memoized. Present only when `db_state` is `"ready"` and the module reports freshness for the entry; absent otherwise (an entry that reads no owned database, a module without the hook, or a module that cannot tell) — a client then treats freshness as unknown, as before the field existed |
+| `db_error` | *(set by core, never by the module)* The message of the last failed regeneration of `db_dir`'s owned database (`refresh_lsp_database`'s `done(changed, err)` below, whatever `changed`). Present only on an entry that carries `db_fresh`, and only while the most recent refresh of `db_dir` that settled failed; a later refresh that settles without an error (a write, or a no-op because the database is current) clears it |
 | _…per-server_ | Each integration documents its own additional fields. See [loomworks.nvim `spec/integrations/lsp/`](https://github.com/samienne/loomworks.nvim/tree/master/spec/integrations/lsp/). |
 
 Modules with no LSP needs return `{}` (or omit the method). The module
@@ -537,6 +539,11 @@ Core reads entry contents only for `server`, `root_dir`, `db_state` and
 `db_dir` — a module field of any other name (a `build_dir` of its own, for
 instance) passes through unread —
 all other interpretation is delegated to the per-server integration.
+Core sets `db_rev`, `db_fresh` and `db_error` itself after the module's
+`lsp_configs` and overwrites any value a module put there. The two
+freshness fields are additive and optional: a client that predates them
+ignores them, and `db_state` keeps its two values (a stale or failed
+database is still `"ready"`: the unit is configured here).
 
 **`parse_targets(ctx) → targets?`** *(optional)*
 
@@ -589,7 +596,7 @@ does not model. See the per-module specs for which modules implement it.
 
 Regenerate any loomworks-owned LSP compilation database for a build directory, if stale. Best-effort, **idempotent**, and **non-blocking** — the module must gate the work on its own freshness check (e.g. an mtime guard) so repeated calls are cheap no-ops, and it must run any actual (re)generation asynchronously so a large database never blocks the UI thread. Core calls this after a successful configure or build task for the affected ConfigUnit, and again whenever a watched path (see below) changes. `ctx` carries `build_dir`, `workspace_root`, `variant`, and `compiler` (the module uses only what it needs).
 
-`done` is an optional completion callback the module invokes once when the refresh settles: `done(changed)` with `changed = true` iff it actually (re)wrote the database. Core uses it to re-resolve LSP wiring, when the database changed, for the projects with an entry whose `db_dir` is that build directory, so a client picks up a database that first appeared after it started. A module with nothing to report may omit calling `done`; core treats a never-called `done` as "no observable change". Modules with no owned database (the common case) omit this method entirely. See [`spec/modules/cmake.md`](../modules/cmake.md) §12 for cmake's use. With `lsp_configs`, this hook and `lsp_database_watch_path` below are called only by the host that builds the LSP configuration state ([loomworks.nvim `spec/plugin.md` §9.2](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)): the workspace daemon, or the CLI and an editor in `in-process` mode — never an editor in `daemon` mode ([loomworks.nvim `spec/plugin.md` §19.16](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#1916-the-editor-as-a-client) "LSP configuration").
+`done` is an optional completion callback the module invokes once when the refresh settles: `done(changed, err?)` with `changed = true` iff it actually (re)wrote the database, and `err` a non-empty message string when a regeneration it attempted failed — usually with `changed = false`, but `changed` may be `true` alongside `err` when the database was written yet the refresh still failed (its freshness record could not be written, or a coalesced re-run failed after an earlier run wrote it). Core records `err` per build directory as the entries' `db_error` (above), whatever `changed`, and clears it on any settle without `err`; it treats a synchronous throw from this hook as a failure with the thrown message. Whenever a refresh is requested or settles without a write, core emits `lsp_database_state` ([state-lifecycle.md](state-lifecycle.md) §7), so the daemon re-checks the LSP state and sends `LspConfig/1` `changed` when `db_fresh` or `db_error` moved ([API.md](../protocol/API.md) §13); a write emits `lsp_database_written` as before. Core uses `changed` to re-resolve LSP wiring, when the database changed, for the projects with an entry whose `db_dir` is that build directory, so a client picks up a database that first appeared after it started. A module with nothing to report may omit calling `done`; core treats a never-called `done` as "no observable change". Modules with no owned database (the common case) omit this method entirely. See [`spec/modules/cmake.md`](../modules/cmake.md) §12 for cmake's use. With `lsp_configs`, this hook and `lsp_database_watch_path` below are called only by the host that builds the LSP configuration state ([loomworks.nvim `spec/plugin.md` §9.2](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#9-lsp-integration)): the workspace daemon, or the CLI and an editor in `in-process` mode — never an editor in `daemon` mode ([loomworks.nvim `spec/plugin.md` §19.16](https://github.com/samienne/loomworks.nvim/blob/master/spec/plugin.md#1916-the-editor-as-a-client) "LSP configuration").
 
 **`lsp_database_watch_path(ctx) → string?`** *(optional)*
 
@@ -598,6 +605,21 @@ Return an absolute directory (or file) whose changes should re-trigger
 returned path; when it changes, core re-invokes `refresh_lsp_database` for
 the same ConfigUnit. `ctx` carries `build_dir`. Used to catch database
 inputs regenerated outside loomworks (e.g. a manual `cmake` reconfigure).
+
+**`lsp_database_fresh(ctx) → boolean?`** *(optional)*
+
+Whether the owned database an `lsp_configs` entry reads is current with
+its build directory's last configure: `true` current, `false` not yet
+regenerated from the current configure output (stale or absent), `nil` when the entry reads no owned database (another server's
+entry, an opted-out or redirected database) or the module cannot tell.
+`ctx` carries `build_dir` (the entry's `db_dir`), `workspace_root` and
+`entry` (the module's own entry, to tell which of its entries reads the
+owned database). Synchronous and cheap — the same guard
+`refresh_lsp_database` gates on (a few `stat`s), never a regeneration:
+core calls it for every entry with `db_state = "ready"` and a `db_dir`
+each time it builds the LSP state, and sets the result as the entry's
+`db_fresh` (absent for `nil`, or when the hook is missing or throws). A
+module without an owned database omits it.
 
 **`lsp_database_root`** *(optional static property)* and
 **`lsp_database_dir(ctx) → string?`** *(optional)*

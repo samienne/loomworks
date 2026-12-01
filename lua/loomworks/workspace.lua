@@ -637,6 +637,7 @@ end
 --- @field _tool_waiters function[]
 --- @field _lsp_ready boolean active profile's owned LSP databases are generated/settled
 --- @field _lsp_db_revs table<string, integer>|nil normalized build dir -> times its owned LSP database was (re)written (`db_rev`, lsp_config.lua)
+--- @field _lsp_db_errors table<string, string>|nil normalized build dir -> its owned LSP database's last regeneration failure (`db_error`, lsp_config.lua)
 --- @field _no_write string|nil set (the reason) when the runtime holding this workspace lost its lock: the cache and the working copy are never saved again
 --- @field _projection boolean|nil a read-only projection of the workspace daemon's model (daemon/snapshot.lua `project`); `_no_write` is set
 --- @field _index table|nil a projection's current-key → opaque-id index from its snapshot
@@ -4317,8 +4318,8 @@ end
 --- don't implement the hooks. Best-effort and idempotent (the module gates
 --- the work on its own freshness check; the watch registration dedupes per
 --- path). The refresh is ASYNCHRONOUS and non-blocking: it does not
---- stall the task-completion chain. A `done(changed)` callback drives the
---- completion nudge — a targeted LSP re-resolution when the database
+--- stall the task-completion chain. A `done(changed, err)` callback drives the
+--- completion nudge (and records a failure, `err`, as the entries' `db_error`) — a targeted LSP re-resolution when the database
 --- was newly written. Called after configure/build completion and during the
 --- startup target scan.
 ---
@@ -4385,32 +4386,52 @@ function Workspace:_refresh_lsp_database_for(unit, on_settled)
     -- the clients pointed at this build dir. Idempotent: a client already
     -- carrying the resolved `--compile-commands-dir` is never restarted. Uses
     -- the generic LSP entry point — no module-type branching here.
-    local function on_db_changed(changed)
-        if not changed then return end
+    local lsp_config = require("loomworks.lsp_config")
+    local events = self._core._deps.events
+    -- A refresh requested or settled without a write may move the entries'
+    -- `db_fresh` / `db_error`: the workspace daemon re-checks its
+    -- `LspConfig/1` state (`changed` only when it differs).
+    local function emit_state()
+        events.emit("lsp_database_state", { workspace = self, db_dir = build_dir })
+    end
+    local function on_db_changed(changed, err)
+        -- Record how it settled: a failure is the entries' `db_error` even
+        -- when an earlier coalesced run wrote the database (`changed` with
+        -- `err`); a clean settle clears it.
+        lsp_config.set_db_error(self, build_dir, err)
+        if not changed then
+            emit_state()
+            return
+        end
         -- Raise the entry's `db_rev` before the nudge re-reads it.
-        require("loomworks.lsp_config").bump_db_rev(self, build_dir)
+        lsp_config.bump_db_rev(self, build_dir)
         Workspace._nudge_lsp(build_dir)
         -- The workspace daemon's `LspConfig/1.changed`; nothing
         -- listens in the editor.
-        self._core._deps.events.emit("lsp_database_written", { workspace = self, db_dir = build_dir })
+        events.emit("lsp_database_written", { workspace = self, db_dir = build_dir })
     end
     -- The primary refresh drives both the nudge and (when the caller asked) the
     -- readiness gate. `on_settled` fires once regardless of `changed`, since a
     -- no-op refresh still means the database is in place / up to date.
     local settled = false
-    local function primary_done(changed)
-        on_db_changed(changed)
+    local function primary_done(changed, err)
+        on_db_changed(changed, err)
         if on_settled and not settled then
             settled = true
             on_settled()
         end
     end
-    local ok_refresh = pcall(mod.refresh_lsp_database, ctx, primary_done)
-    if not ok_refresh and on_settled and not settled then
-        -- A synchronous throw before the module scheduled its `done`: settle the
-        -- gate anyway so it never hangs on this unit.
-        settled = true
-        on_settled()
+    -- The configure/build that asked may have staled the database.
+    emit_state()
+    local ok_refresh, throw = pcall(mod.refresh_lsp_database, ctx, primary_done)
+    if not ok_refresh then
+        -- A synchronous throw before the module scheduled its `done`: a
+        -- failure, and settle the gate anyway so it never hangs on this unit.
+        on_db_changed(false, tostring(throw))
+        if on_settled and not settled then
+            settled = true
+            on_settled()
+        end
     end
 
     -- Watch the module's declared input path (cmake: the file-api reply dir)
@@ -4422,7 +4443,9 @@ function Workspace:_refresh_lsp_database_for(unit, on_settled)
         local ok, watch_path = pcall(mod.lsp_database_watch_path, { build_dir = build_dir })
         if ok and type(watch_path) == "string" then
             self._tracker:watch_signal(watch_path, function()
-                pcall(mod.refresh_lsp_database, ctx, on_db_changed)
+                emit_state()
+                local ok_w, throw_w = pcall(mod.refresh_lsp_database, ctx, on_db_changed)
+                if not ok_w then on_db_changed(false, tostring(throw_w)) end
             end)
         end
     end
